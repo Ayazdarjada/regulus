@@ -91,6 +91,11 @@ API may change between minor versions.
 
 ### Removed
 
+- **Built-in guard precedence follows the rule file.** When several built-in guards match one
+  call, the first rule in `policies/builtin-policy.yaml` now decides, not the order of the
+  profile's controls. A call missing its purpose code is therefore blocked with
+  `missing_purpose` even when it is also flagged `vulnerable_customer` under a profile that
+  lists vulnerable-customer handling first; it previously got `require_confirmation` (#37).
 - **Empty pipeline DSL stubs.** `platform/dsl/regulus-ai-dsl-yaml` and
   `platform/dsl/regulus-ai-dsl-kotlin` declared parsers without an implementation; they are
   removed from the build, the BOM and the docs, and `documentation/docs/advanced/dsl-configuration.md`
