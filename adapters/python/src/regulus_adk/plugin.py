@@ -160,6 +160,8 @@ class RegulusPlugin(BasePlugin):
             return None
         d = await self.client.check("model_output", ctx, target=model, texts=[p.text for p in parts])
         if not d.allowed:
+            if d.halts:
+                _end_invocation(callback_context)
             return _refusal_response(d)
         if not d.redactions:
             return None

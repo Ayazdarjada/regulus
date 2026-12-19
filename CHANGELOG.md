@@ -85,6 +85,10 @@ API may change between minor versions.
 
 ### Fixed
 
+- The Python adapter's `RegulusPlugin.after_model_callback()` now calls `_end_invocation()`
+  when a `model_output` check returns a `halt` decision (kill switch), matching
+  `before_model_callback` and the Java plugins so the invocation ends instead of continuing to
+  subsequent tools or turns (#163).
 - The Python adapter now treats compact dates, space-separated timestamps and times without
   seconds in `regulus.identity.expires_at` as expired, matching Java. It sends valid expiries
   in UTC and preserves up to nine fractional digits in timestamp strings (#160).

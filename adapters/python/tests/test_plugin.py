@@ -110,6 +110,43 @@ async def test_a_kill_switch_at_the_tool_halts_the_invocation():
     assert len(h.llm.requests) == 1, "the invocation ends instead of going back to the model"
 
 
+async def test_a_kill_switch_at_model_output_halts_the_invocation(monkeypatch):
+    from google.adk.models.llm_response import LlmResponse
+    from google.genai import types
+    import regulus_adk.plugin as plugin_mod
+
+    halt_calls = []
+    orig_end_invocation = plugin_mod._end_invocation
+
+    def record_end_invocation(ctx):
+        halt_calls.append(ctx)
+        orig_end_invocation(ctx)
+
+    monkeypatch.setattr(plugin_mod, "_end_invocation", record_end_invocation)
+
+    plane = FakeControlPlane(
+        decide=lambda b: block("regulus-kill-switch", "kill_switch_active", "halt")
+        if b["phase"] == "model_output"
+        else None
+    )
+    mixed_reply = LlmResponse(
+        content=types.Content(
+            role="model",
+            parts=[
+                types.Part(text="I will transfer that now."),
+                types.Part(function_call=types.FunctionCall(name="transfer_funds", args={"amount": 5})),
+            ],
+        )
+    )
+    h = make_harness([mixed_reply, text("should not be sent")], plane)
+    events, _ = await h.run("Send 5")
+
+    assert len(halt_calls) == 1, "after_model_callback must mark the invocation to end on halt"
+    assert h.tools.transfers == 0
+    assert len(h.llm.requests) == 1, "the invocation ends instead of continuing to tools or another model turn"
+    assert "kill_switch_active" in final_text(events)
+
+
 async def test_residency_refuses_the_agent():
     plane = FakeControlPlane(decide=lambda b: block("regulus-data-residency", "residency_violation")
                              if b["phase"] == "agent" else None)
