@@ -8,6 +8,14 @@ API may change between minor versions.
 
 ### Added
 
+- **Rejected audit events can be dead-lettered without storing their payload.**
+  A rejected audit event is now logged at `ERROR` naming the field and its limit and
+  notified to every registered `RejectionHandler`; auto-configuration registers any
+  `RejectionHandler` bean on the `AuditLogger`. The new `DatabaseRejectionHandler` writes
+  rejected events to `audit_dead_letters`, created by migration
+  `V004__create_audit_dead_letters.sql`, storing only identifiers, the failed check
+  (`error_class`, `error_message`) and `event_hash`, the SHA-256 of the canonical event
+  JSON, never the event contents (#46).
 - `regulus-server serve --kill-switch-store <file>` keeps kill-switch state in a JSON file (`FileKillSwitchStore`, written atomically), so an active switch and a pending deactivation request survive a restart and lifting the switch still needs a second operator. An unreadable store stops the server from starting; the start-up line names the store, and the server warns when the state is in memory only (#256).
 - The privacy plugin now redacts PII in tool results before they go back to the model: every string value in a `functionResponse` part, nested maps and lists included, with the same token numbering as the text parts and the counts on the same `decision.model` audit event. Function-call arguments are left alone. The Python adapter does the same through `POST /v1/check` (#94).
 

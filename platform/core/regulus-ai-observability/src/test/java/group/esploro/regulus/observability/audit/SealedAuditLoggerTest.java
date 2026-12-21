@@ -1,5 +1,6 @@
 package group.esploro.regulus.observability.audit;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -149,5 +150,105 @@ class SealedAuditLoggerTest {
                 .outcome(AuditEvent.Outcome.SUCCESS)
                 .message(message)
                 .build();
+    }
+
+    @Test
+    void rejectedEventIsLoggedAtErrorNamingTheFailedCheck() {
+        Logger auditLoggerLog = (Logger) LoggerFactory.getLogger(AuditLogger.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        auditLoggerLog.addAppender(appender);
+        try {
+            AuditLogger logger = new AuditLogger(new HashChainAuditChain("writer-a", null));
+            AuditEvent invalid = AuditEvent.builder()
+                    .type(AuditEvent.EventType.LLM_CALL)
+                    .timestamp(Instant.parse("2026-05-22T10:00:00Z"))
+                    .correlationId("corr-invalid")
+                    .userId("u-1")
+                    .operation("llm.call")
+                    .resource("gemini-1.5")
+                    .outcome(AuditEvent.Outcome.SUCCESS)
+                    .message("invalid")
+                    .details(Map.of("userAgent", "x".repeat(AuditLimits.USER_AGENT + 1)))
+                    .build();
+
+            logger.log(invalid);
+
+            assertThat(appender.list).anySatisfy(logged -> {
+                assertThat(logged.getLevel()).isEqualTo(Level.ERROR);
+                assertThat(logged.getFormattedMessage())
+                        .contains("userAgent")
+                        .contains(String.valueOf(AuditLimits.USER_AGENT));
+            });
+        } finally {
+            auditLoggerLog.detachAppender(appender);
+        }
+    }
+
+    @Test
+    void rejectedEventIsDeliveredToRejectionHandlerWithReason() {
+        AuditLogger logger = new AuditLogger(new HashChainAuditChain("writer-a", null));
+        List<AuditEvent> rejected = new ArrayList<>();
+        List<String> reasons = new ArrayList<>();
+        logger.addRejectionHandler((event, reason) -> {
+            rejected.add(event);
+            reasons.add(reason);
+        });
+        AuditEvent invalid = AuditEvent.builder()
+                .type(AuditEvent.EventType.LLM_CALL)
+                .timestamp(Instant.parse("2026-05-22T10:00:00Z"))
+                .correlationId("corr-invalid")
+                .userId("u-1")
+                .operation("llm.call")
+                .resource("gemini-1.5")
+                .outcome(AuditEvent.Outcome.SUCCESS)
+                .message("invalid")
+                .details(Map.of("userAgent", "x".repeat(AuditLimits.USER_AGENT + 1)))
+                .build();
+
+        logger.log(invalid);
+
+        assertThat(rejected).hasSize(1);
+        assertThat(rejected.get(0)).isSameAs(invalid);
+        assertThat(reasons).singleElement().asString()
+                .contains("userAgent")
+                .contains(String.valueOf(AuditLimits.USER_AGENT + 1))
+                .contains(String.valueOf(AuditLimits.USER_AGENT));
+    }
+
+    @Test
+    void nullEventIsNotDeliveredToRejectionHandlers() {
+        AuditLogger logger = new AuditLogger(new HashChainAuditChain("writer-a", null));
+        List<AuditEvent> rejected = new ArrayList<>();
+        logger.addRejectionHandler((event, reason) -> rejected.add(event));
+
+        logger.log(null);
+
+        assertThat(rejected).isEmpty();
+    }
+
+    @Test
+    void failingRejectionHandlerDoesNotStopLaterHandlers() {
+        AuditLogger logger = new AuditLogger(new HashChainAuditChain("writer-a", null));
+        logger.addRejectionHandler((event, reason) -> {
+            throw new RuntimeException("db down");
+        });
+        List<AuditEvent> received = new ArrayList<>();
+        logger.addRejectionHandler((event, reason) -> received.add(event));
+        AuditEvent invalid = AuditEvent.builder()
+                .type(AuditEvent.EventType.LLM_CALL)
+                .timestamp(Instant.parse("2026-05-22T10:00:00Z"))
+                .correlationId("corr-invalid")
+                .userId("u-1")
+                .operation("llm.call")
+                .resource("gemini-1.5")
+                .outcome(AuditEvent.Outcome.SUCCESS)
+                .message("invalid")
+                .details(Map.of("userAgent", "x".repeat(AuditLimits.USER_AGENT + 1)))
+                .build();
+
+        logger.log(invalid);
+
+        assertThat(received).containsExactly(invalid);
     }
 }
