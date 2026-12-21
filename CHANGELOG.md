@@ -146,6 +146,7 @@ API may change between minor versions.
 
 ### Fixed
 
+- scripts/check_relative_links.py checks links with single-quoted or parenthesised titles and reference-style link definitions (#233).
 - risk_score rejects a negative amount instead of scoring it as low risk (#250).
 - The relative-link checker no longer reports Markdown links written inside inline code as broken (#244).
 - The Java adapter reads an identity expiry stored as a ZonedDateTime or OffsetDateTime as that instant instead of treating it as expired, matching the Python adapter (#242).
