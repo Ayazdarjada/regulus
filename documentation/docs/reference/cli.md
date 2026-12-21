@@ -155,6 +155,8 @@ line that does not parse (the error is printed to stderr). See
 [Durable audit chain](../advanced/durable-audit-chain.md) for the schema and
 how to verify a chain exported from Kafka.
 
+For a ready-made valid and tampered chain you can run the verifier on, see [examples/audit-chain](https://github.com/esploro-group/regulus/tree/main/examples/audit-chain).
+
 ### `regulus policy test <rules> <fixtures>`
 
 Evaluates a policy-language ruleset against fixture cases offline and reports pass or fail
