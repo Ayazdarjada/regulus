@@ -1,4 +1,4 @@
-package group.esploro.regulus.adk.plugins;
+package group.esploro.regulus.privacy;
 
 import java.util.Arrays;
 import java.util.Collections;
@@ -15,7 +15,7 @@ import java.util.Set;
  * a word whose 5th–6th letters happen to be a country code (e.g. {@code CUSTOMER}, OM) still
  * passes.
  */
-final class Bic {
+public final class Bic {
 
     /** Kosovo: used by banks, but absent from the JDK's ISO country list. */
     private static final String KOSOVO = "XK";
@@ -39,7 +39,7 @@ final class Bic {
      * @param value the candidate BIC
      * @return whether the country code is recognised
      */
-    static boolean isValid(String value) {
+    public static boolean isValid(String value) {
         if (value == null || (value.length() != 8 && value.length() != 11)) {
             return false;
         }

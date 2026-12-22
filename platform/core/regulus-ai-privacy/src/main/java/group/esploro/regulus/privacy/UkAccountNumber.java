@@ -1,4 +1,4 @@
-package group.esploro.regulus.adk.plugins;
+package group.esploro.regulus.privacy;
 
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
@@ -14,7 +14,7 @@ import java.time.format.ResolverStyle;
  * conversations ("statement dated 20261214") and would otherwise be redacted as an account
  * number.
  */
-final class UkAccountNumber {
+public final class UkAccountNumber {
 
     /**
      * {@code uuuu} (proleptic year) rather than {@code yyyy} (year-of-era) is required:
@@ -35,7 +35,7 @@ final class UkAccountNumber {
      * @param value the candidate account number
      * @return whether the value is not a compact date in the excluded range
      */
-    static boolean isValid(String value) {
+    public static boolean isValid(String value) {
         if (value == null || !value.matches("\\d{8}")) {
             return true; // shape is the regex's job; don't veto here
         }
