@@ -192,11 +192,17 @@ public class DatabaseAuditSink implements AuditSink, ChainHeadStore, AutoCloseab
 
         } catch (SQLException e) {
             log.error("Failed to flush audit batch: {}", e.getMessage());
-            failedCount.addAndGet(batch.size());
 
-            // Re-queue failed events (best effort)
+            // Re-queue failed events (best effort); those that do not fit are counted as failed
+            int dropped = 0;
             for (QueuedEvent queued : batch) {
-                eventQueue.offer(queued);
+                if (!eventQueue.offer(queued)) {
+                    failedCount.incrementAndGet();
+                    dropped++;
+                }
+            }
+            if (dropped > 0) {
+                log.warn("Audit queue full while re-queueing failed batch, dropped {} events", dropped);
             }
 
             return false;
@@ -401,6 +407,13 @@ public class DatabaseAuditSink implements AuditSink, ChainHeadStore, AutoCloseab
         // A failed batch is re-queued, so stop instead of looping forever.
         while (!eventQueue.isEmpty() && flushBatch()) {
             // keep flushing until the queue is empty
+        }
+
+        // Anything still queued when close returns can no longer be written, so count it as failed.
+        int leftInQueue = eventQueue.size();
+        if (leftInQueue > 0) {
+            failedCount.addAndGet(leftInQueue);
+            log.warn("Database audit sink closed with {} events left in the queue", leftInQueue);
         }
 
         log.info("Database audit sink closed: written={}, failed={}",

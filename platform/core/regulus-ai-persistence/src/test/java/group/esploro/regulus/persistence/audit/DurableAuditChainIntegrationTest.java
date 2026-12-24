@@ -1,5 +1,9 @@
 package group.esploro.regulus.persistence.audit;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import group.esploro.regulus.observability.audit.AuditEvent;
 import group.esploro.regulus.observability.audit.AuditLimits;
 import group.esploro.regulus.observability.audit.AuditLogger;
@@ -9,10 +13,12 @@ import group.esploro.regulus.observability.audit.integrity.JdbcAuditChainReader;
 import group.esploro.regulus.observability.audit.integrity.SealedAuditEvent;
 import group.esploro.regulus.observability.audit.sink.DatabaseAuditSink;
 import group.esploro.regulus.observability.audit.sink.DatabaseRejectionHandler;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -22,6 +28,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.List;
@@ -30,6 +37,9 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 /**
  * Durable audit chain against a real Postgres: sealed rows keep their chain
@@ -240,6 +250,80 @@ class DurableAuditChainIntegrationTest {
                 .contains("correlationId")
                 .contains("300");
         assertThat((String) row.get("event_hash")).matches("[0-9a-f]{64}");
+    }
+
+    @Test
+    void deadLetteredEventIncrementsTheCounter() {
+        String longCorrelationId = "c".repeat(300);
+        AuditEvent invalid = AuditEvent.builder()
+                .type(AuditEvent.EventType.LLM_CALL)
+                .timestamp(Instant.parse("2026-05-22T10:00:00Z"))
+                .correlationId(longCorrelationId)
+                .userId("u-1")
+                .operation("llm.call")
+                .resource("gemini-1.5")
+                .outcome(AuditEvent.Outcome.SUCCESS)
+                .message("overlong correlation id")
+                .build();
+
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        AuditLogger logger = new AuditLogger(new HashChainAuditChain("writer-a", null));
+        logger.addRejectionHandler(new DatabaseRejectionHandler(dataSource, "default", registry));
+        logger.log(invalid);
+
+        assertThat(registry.counter("regulus.audit.dead_lettered").count()).isEqualTo(1.0);
+    }
+
+    @Test
+    void failedInsertDoesNotIncrementTheCounter() throws SQLException {
+        DataSource failingDataSource = mock(DataSource.class);
+        Connection connection = mock(Connection.class);
+        PreparedStatement statement = mock(PreparedStatement.class);
+        when(failingDataSource.getConnection()).thenReturn(connection);
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+        when(statement.executeUpdate()).thenThrow(new SQLException("down"));
+        SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        DatabaseRejectionHandler handler = new DatabaseRejectionHandler(failingDataSource, "default", registry);
+
+        assertThatThrownBy(() -> handler.onRejected(event("failed"), "userAgent has 201 characters, limit is 200"))
+                .isInstanceOf(IllegalStateException.class);
+
+        assertThat(registry.counter("regulus.audit.dead_lettered").count()).isEqualTo(0.0);
+    }
+
+    @Test
+    void deadLetteredEventIsLoggedAsWarn() {
+        String longCorrelationId = "c".repeat(300);
+        AuditEvent invalid = AuditEvent.builder()
+                .type(AuditEvent.EventType.LLM_CALL)
+                .timestamp(Instant.parse("2026-05-22T10:00:00Z"))
+                .correlationId(longCorrelationId)
+                .userId("u-1")
+                .operation("llm.call")
+                .resource("gemini-1.5")
+                .outcome(AuditEvent.Outcome.SUCCESS)
+                .message("overlong correlation id")
+                .build();
+
+        Logger rejectionLoggerLog = (Logger) LoggerFactory.getLogger(DatabaseRejectionHandler.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        rejectionLoggerLog.addAppender(appender);
+        try {
+            AuditLogger logger = new AuditLogger(new HashChainAuditChain("writer-a", null));
+            logger.addRejectionHandler(new DatabaseRejectionHandler(dataSource, "default"));
+            logger.log(invalid);
+
+            assertThat(appender.list).hasSize(1);
+            ILoggingEvent logged = appender.list.get(0);
+            assertThat(logged.getLevel()).isEqualTo(Level.WARN);
+            assertThat(logged.getFormattedMessage())
+                    .contains(invalid.eventId())
+                    .contains("correlationId")
+                    .doesNotContain(longCorrelationId);
+        } finally {
+            rejectionLoggerLog.detachAppender(appender);
+        }
     }
 
     private static void writeThroughSink(String chainId, String... messages) {

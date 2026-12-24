@@ -3,6 +3,10 @@ package group.esploro.regulus.observability.audit.sink;
 import group.esploro.regulus.observability.audit.AuditEvent;
 import group.esploro.regulus.observability.audit.AuditLogger.RejectionHandler;
 import group.esploro.regulus.observability.audit.integrity.CanonicalAuditJson;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
@@ -23,6 +27,8 @@ import java.util.Objects;
  */
 public class DatabaseRejectionHandler implements RejectionHandler {
 
+    private static final Logger log = LoggerFactory.getLogger(DatabaseRejectionHandler.class);
+
     public static final String DEFAULT_TENANT_ID = "default";
     public static final String ERROR_CLASS = "validation";
 
@@ -38,10 +44,18 @@ public class DatabaseRejectionHandler implements RejectionHandler {
 
     private final DataSource dataSource;
     private final String tenantId;
+    private final Counter deadLettered;
 
     public DatabaseRejectionHandler(DataSource dataSource, String tenantId) {
+        this(dataSource, tenantId, null);
+    }
+
+    public DatabaseRejectionHandler(DataSource dataSource, String tenantId, MeterRegistry meterRegistry) {
         this.dataSource = Objects.requireNonNull(dataSource, "dataSource");
         this.tenantId = tenantId == null || tenantId.isBlank() ? DEFAULT_TENANT_ID : tenantId;
+        this.deadLettered = meterRegistry == null ? null : Counter.builder("regulus.audit.dead_lettered")
+            .description("Audit events written to the dead-letter table")
+            .register(meterRegistry);
     }
 
     @Override
@@ -66,6 +80,10 @@ public class DatabaseRejectionHandler implements RejectionHandler {
             stmt.setString(i++, truncate(reason, MAX_MESSAGE_LENGTH));
             stmt.setString(i++, sha256Hex(event));
             stmt.executeUpdate();
+            log.warn("Dead-lettered audit event {}: {}", eventId, reason);
+            if (deadLettered != null) {
+                deadLettered.increment();
+            }
         } catch (SQLException e) {
             throw new IllegalStateException(
                 "Failed to store rejected audit event " + eventId, e);
