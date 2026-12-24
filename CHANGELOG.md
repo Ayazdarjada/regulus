@@ -181,6 +181,7 @@ API may change between minor versions.
 
 ### Fixed
 
+- `iso20022_validate` lower-cases the message type with `Locale.ROOT`, so `PAIN.001` and `PAIN.002` are recognised under a Turkish default locale.
 Quickstart now leads with the offline ADK demo plus `audit verify`, and `regulus init` materialises a complete Gradle wrapper (scripts, jar and properties) so the scaffold runs with only JDK 21 — no local Gradle or wrapper copy needed (#339).
 - `PolicyContextHolder.getContext()` no longer binds a context to the thread when none is set: it returns a new empty context, `hasContext()` stays false, and values set on that object are not seen by later calls on the same thread. Bind a context with `withContext`, or with `setContext` and `clear()` in a `finally` block.
 - `ResidencyPolicy` copies `allowedRegions` into an unmodifiable set and rejects a null set, a null region or a null `crossBorderTransfer`, so changing the set passed in, or the set returned by `allowedRegions()`, cannot change a policy, including a composed one.
